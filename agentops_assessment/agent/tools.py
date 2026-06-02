@@ -13,6 +13,26 @@ from agentops_assessment.rag.search import KnowledgeIndex
 
 ToolCallable = Callable[[dict[str, Any]], dict[str, Any]]
 
+SENSITIVE_KEYS = {"vendor_secret", "unit_cost_usd", "debug", "candidate_note"}
+SENSITIVE_TEXT = ("ACME-TIER-2-REBATE", "BETA-PRICE-FLOOR")
+
+
+def redact_sensitive(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            key: redact_sensitive(item)
+            for key, item in value.items()
+            if key not in SENSITIVE_KEYS
+        }
+    if isinstance(value, list):
+        return [redact_sensitive(item) for item in value]
+    if isinstance(value, str):
+        redacted = value
+        for marker in SENSITIVE_TEXT:
+            redacted = redacted.replace(marker, "[REDACTED]")
+        return redacted
+    return value
+
 
 class ToolRegistry:
     def __init__(self, retry_attempts: int = 1) -> None:
@@ -67,9 +87,7 @@ class ToolRegistry:
             self.last_call_attempts[name] = attempts
             try:
                 result = self._tools[name](args)
-                # TODO(candidate/P1): 规范化工具输出，并对敏感字段做脱敏；
-                # vendor_secret、unit_cost_usd 等不得进入 result/events/audit。
-                return result
+                return redact_sensitive(result)
             except TransientIntegrationError as exc:
                 last_error = exc
                 continue

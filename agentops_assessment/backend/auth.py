@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 
 from agentops_assessment.backend import database
 
@@ -39,11 +39,23 @@ def get_current_user(x_user_id: Annotated[str | None, Header()] = None) -> dict:
 
 
 def require_permissions(*permissions: str):
-    def dependency(user: dict = Depends(get_current_user)) -> dict:
+    def dependency(request: Request, user: dict = Depends(get_current_user)) -> dict:
         missing = [p for p in permissions if p not in user["permissions"]]
         if missing:
-            # TODO(candidate/P1): 权限拒绝也要写入审计日志，尤其是 mallory 创建任务
-            # 这类入口拒绝；日志载荷只能包含脱敏后的 actor、缺失权限和资源线索。
+            action = "task.rejected" if "tasks:create" in permissions else "permission.denied"
+            with database.connect() as conn:
+                database.init_db(conn)
+                database.insert_audit_log(
+                    conn,
+                    actor_id=user["id"],
+                    action=action,
+                    resource=request.url.path,
+                    decision="deny",
+                    payload={
+                        "missing_permissions": missing,
+                        "required_permissions": list(permissions),
+                    },
+                )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={"missing_permissions": missing},

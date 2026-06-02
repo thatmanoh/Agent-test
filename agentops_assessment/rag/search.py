@@ -55,13 +55,35 @@ class KnowledgeIndex:
                 if row["permission"] not in user_permissions and row["permission"] != "knowledge:read"
             }
         )
-        # 占位实现故意不返回有效答案，直到候选人完成测试要求的检索和重排行为。
+        visible_rows = [
+            row
+            for row in rows
+            if row["permission"] in user_permissions or row["permission"] == "knowledge:read"
+        ]
+        query_tokens = tokenize(query)
+        ranked = sorted(
+            visible_rows,
+            key=lambda row: cosine_score(query_tokens, tokenize(f"{row['title']} {row['content']}")),
+            reverse=True,
+        )
+        selected = ranked[:top_k]
+        citations = [
+            {
+                "doc_id": row["doc_id"],
+                "title": row["title"],
+                "source_path": row["source_path"],
+                "chunk_id": row["id"],
+            }
+            for row in selected
+        ]
         return {
-            "answer": "",
-            "citations": [],
+            "answer": self._build_answer(selected),
+            "citations": citations,
             "filtered_doc_ids": filtered_doc_ids,
-            "debug": {
-                "candidate_note": "TODO(candidate/P1): 按查询相关性排序 chunk，并生成答案。",
-                "available_chunks": len(rows),
-            },
         }
+
+    def _build_answer(self, rows) -> str:
+        if not rows:
+            return "未找到当前用户可见的相关知识库内容。"
+        titles = "、".join(row["title"] for row in rows)
+        return f"已根据可见知识库规则检索到相关依据：{titles}。请结合库存缺口、预测需求、供应商风险和审批权限做最终判断。"
